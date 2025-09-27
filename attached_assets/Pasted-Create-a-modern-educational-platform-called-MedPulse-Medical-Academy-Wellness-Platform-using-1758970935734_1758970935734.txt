@@ -1,0 +1,86 @@
+Create a modern educational platform called **MedPulse** (Medical Academy & Wellness Platform) using React + Tailwind CSS.  
+The platform must include two interfaces: **Student** and **Admin**.
+
+🎨 **Design & Branding**
+- Colors must match the MedPulse logo: dark navy blue (#1E2A5E), turquoise green (#00A89E), white, and gray.  
+- Support both **Light Mode** and **Dark Mode** toggle.  
+- Clean, professional, medical/academic look.  
+
+---
+
+👨‍🎓 **Student Interface**
+- Sidebar navigation with:
+  - 🏠 Dashboard
+  - 📚 Quizzes (QCM)
+  - 📝 Exams
+  - ⭐ Favorites
+  - 💳 Subscriptions
+- On first login, students see **all years** → select a year → see **Modules** → inside modules they see quizzes and exams.
+- Locked content (🔒) if not purchased via subscription.
+- Subscription page: students upload proof of payment (receipt image), then wait for admin approval.
+- Favorites: students can save questions/exams.
+
+---
+
+📝 **Quizzes (QCM System)**
+- Each quiz contains:
+  - Question text
+  - Optional image
+  - Multiple choices (A, B, C, D…)
+  - Admin defines correct answer(s)
+- Student answering:
+  - Correct answer turns **green** 🟢
+  - Wrong answer turns **red** 🔴 and shows the correct one
+  - Button **Next** → goes to next question
+- At the end → show **percentage score (%)**
+- Student scores are stored in their personal statistics.
+
+---
+
+📂 **Exams**
+- Exams can be uploaded as files (PDF/Word).  
+- Student downloads exam file.  
+- Timer starts when opened.  
+- Student uploads answer file.  
+- At the end, system stores results (auto-score if QCM exam, or manual review by admin).
+
+---
+
+📊 **Statistics**
+- Each student sees **their own progress** only:
+  - Number of quizzes taken
+  - Success rate (%)
+  - Exams completed
+  - Progress chart
+
+---
+
+👨‍💼 **Admin Panel (/admin)**
+- Protected by password: **`medpulsecoming`**
+- After login, admin can:
+  - Manage **Years** (e.g., Year 1, Year 2…)
+  - Manage **Modules** inside each year
+  - Add/Edit/Delete Quizzes (text + image + answers + correct answer)
+  - Add/Edit/Delete Exams (files + timer)
+  - Set each Quiz/Exam as **Free** or **Paid**
+  - Create subscription offers (e.g., Year 1 only, Year 1+2, All years)
+  - Review payment proofs uploaded by students → Approve/Reject
+  - View student statistics (per student)
+
+---
+
+⚙️ **Features**
+- Responsive design (desktop & mobile)
+- Dark/Light mode
+- Professional UI with cards, tables, and graphs
+- Secure admin route with password
+- Locked content until subscription approved
+- Save favorites per student
+
+---
+
+🎯 Deliverables
+- Student pages: Dashboard, Quizzes, Exams, Favorites, Subscriptions
+- Admin pages: Login (/admin), Years/Modules manager, Quizzes manager, Exams manager, Offers manager, Payments review, Student statistics
+- Full navigation system with Sidebar
+- Use React + Tailwind CSS components
