@@ -1,3 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
+import { supabase } from "@/lib/supabaseClient";
+import { uploadToCloudinary } from "@/lib/cloudinary";
 import { ExamCard } from "@/components/exam-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -6,66 +9,23 @@ import { Badge } from "@/components/ui/badge";
 import { Search, Filter, FileText, Clock, CheckCircle } from "lucide-react";
 
 export default function StudentExams() {
-  // Mock data - TODO: remove mock functionality
-  const mockExams = [
-    {
-      id: "exam-1",
-      title: "Midterm Anatomy Exam",
-      description: "Comprehensive exam covering all anatomy modules from the first half of the semester",
-      timeLimit: 120,
-      isPaid: false,
-      isLocked: false,
-      isFavorite: true,
-      hasAttempted: true,
-      lastScore: 78,
-      status: "graded" as const,
+  const { data: exams } = useQuery({
+    queryKey: ["exams"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("exams")
+        .select(`
+          *,
+          modules (
+            name,
+            years (name)
+          )
+        `)
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return data;
     },
-    {
-      id: "exam-2",
-      title: "Advanced Cardiology Assessment",
-      description: "In-depth evaluation of cardiovascular system knowledge and clinical applications",
-      timeLimit: 180,
-      isPaid: true,
-      isLocked: true,
-      isFavorite: false,
-      hasAttempted: false,
-      status: "not_started" as const,
-    },
-    {
-      id: "exam-3",
-      title: "Pharmacology Final",
-      description: "Final examination covering drug interactions and clinical pharmacology",
-      timeLimit: 150,
-      isPaid: false,
-      isLocked: false,
-      isFavorite: false,
-      hasAttempted: true,
-      status: "submitted" as const,
-    },
-    {
-      id: "exam-4",
-      title: "Neuroanatomy Practical",
-      description: "Practical examination of nervous system structures and functions",
-      timeLimit: 90,
-      isPaid: true,
-      isLocked: true,
-      isFavorite: true,
-      hasAttempted: false,
-      status: "not_started" as const,
-    },
-    {
-      id: "exam-5",
-      title: "Biochemistry Comprehensive",
-      description: "Comprehensive assessment of metabolic pathways and cellular processes",
-      timeLimit: 135,
-      isPaid: false,
-      isLocked: false,
-      isFavorite: false,
-      hasAttempted: true,
-      lastScore: 85,
-      status: "graded" as const,
-    },
-  ];
+  });
 
   const handleStartExam = (examId: string) => {
     console.log("Starting exam:", examId);
@@ -75,17 +35,50 @@ export default function StudentExams() {
     console.log("Downloading exam:", examId);
   };
 
-  const handleUploadAnswer = (examId: string) => {
-    console.log("Uploading answer for exam:", examId);
+  const handleUploadAnswer = async (examId: string) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+
+    // Create file input
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.pdf,.doc,.docx,.jpg,.jpeg,.png';
+    input.onchange = async (e) => {
+      const file = (e.target as HTMLInputElement).files?.[0];
+      if (!file) return;
+
+      try {
+        const answerUrl = await uploadToCloudinary(file);
+
+        // Save attempt to database
+        const { error } = await supabase
+          .from("exam_attempts")
+          .insert({
+            user_id: user.id,
+            exam_id: examId,
+            answer_file_url: answerUrl,
+            status: "submitted",
+          });
+
+        if (error) throw error;
+
+        // Refresh data
+        window.location.reload();
+      } catch (error: any) {
+        console.error("Upload failed:", error);
+        alert("Upload failed: " + error.message);
+      }
+    };
+    input.click();
   };
 
   const handleToggleFavorite = (examId: string) => {
     console.log("Toggling favorite for exam:", examId);
   };
 
-  const completedExams = mockExams.filter(exam => exam.status === "graded").length;
-  const submittedExams = mockExams.filter(exam => exam.status === "submitted").length;
-  const favoriteExams = mockExams.filter(exam => exam.isFavorite).length;
+  const completedExams = exams?.filter((exam: any) => exam.status === "graded").length || 0;
+  const submittedExams = exams?.filter((exam: any) => exam.status === "submitted").length || 0;
+  const favoriteExams = exams?.filter((exam: any) => exam.isFavorite).length || 0;
 
   return (
     <div className="p-6 space-y-6">
@@ -128,10 +121,10 @@ export default function StudentExams() {
             <FileText className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{mockExams.length}</div>
+            <div className="text-2xl font-bold">{exams?.length || 0}</div>
           </CardContent>
         </Card>
-        
+
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
@@ -146,7 +139,7 @@ export default function StudentExams() {
             </div>
           </CardContent>
         </Card>
-        
+
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
@@ -161,7 +154,7 @@ export default function StudentExams() {
             </div>
           </CardContent>
         </Card>
-        
+
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
@@ -200,16 +193,22 @@ export default function StudentExams() {
 
       {/* Exam Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {mockExams.map((exam) => (
-          <ExamCard
-            key={exam.id}
-            {...exam}
-            onStart={() => handleStartExam(exam.id)}
-            onDownload={() => handleDownloadExam(exam.id)}
-            onUpload={() => handleUploadAnswer(exam.id)}
-            onToggleFavorite={() => handleToggleFavorite(exam.id)}
-          />
-        ))}
+        {exams && exams.length > 0 ? (
+          exams.map((exam: any) => (
+            <ExamCard
+              key={exam.id}
+              {...exam}
+              onStart={() => handleStartExam(exam.id)}
+              onDownload={() => handleDownloadExam(exam.id)}
+              onUpload={() => handleUploadAnswer(exam.id)}
+              onToggleFavorite={() => handleToggleFavorite(exam.id)}
+            />
+          ))
+        ) : (
+          <p className="text-muted-foreground col-span-full text-center py-8">
+            No exams available.
+          </p>
+        )}
       </div>
     </div>
   );

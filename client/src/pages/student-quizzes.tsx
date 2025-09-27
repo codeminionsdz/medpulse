@@ -1,3 +1,5 @@
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/lib/supabaseClient";
 import { QuizCard } from "@/components/quiz-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -6,86 +8,132 @@ import { Badge } from "@/components/ui/badge";
 import { Search, Filter, BookOpen } from "lucide-react";
 
 export default function StudentQuizzes() {
-  // Mock data - TODO: remove mock functionality
-  const mockQuizzes = [
-    {
-      id: "quiz-1",
-      title: "Anatomy Fundamentals",
-      description: "Basic concepts of human anatomy including skeletal and muscular systems",
-      questionsCount: 25,
-      timeLimit: 30,
-      isPaid: false,
-      isLocked: false,
-      isFavorite: true,
-      completedAttempts: 2,
-      bestScore: 85,
+  const queryClient = useQueryClient();
+
+  // Get current user
+  const { data: user } = useQuery({
+    queryKey: ["user"],
+    queryFn: async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      return user;
     },
-    {
-      id: "quiz-2",
-      title: "Advanced Cardiology",
-      description: "Complex cardiovascular conditions and treatment protocols",
-      questionsCount: 40,
-      timeLimit: 45,
-      isPaid: true,
-      isLocked: true,
-      isFavorite: false,
-      completedAttempts: 0,
+  });
+
+  // Fetch all quizzes
+  const { data: quizzes } = useQuery({
+    queryKey: ["quizzes"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("quizzes")
+        .select(`
+          *,
+          modules (
+            name,
+            years (name)
+          ),
+          questions (count)
+        `)
+        .order("created_at", { ascending: false });
+
+      if (error) throw error;
+      return data;
     },
-    {
-      id: "quiz-3",
-      title: "Pharmacology Basics",
-      description: "Introduction to drug classifications and mechanisms",
-      questionsCount: 30,
-      timeLimit: 25,
-      isPaid: false,
-      isLocked: false,
-      isFavorite: false,
-      completedAttempts: 1,
-      bestScore: 92,
+  });
+
+  // Fetch user's quiz attempts
+  const { data: quizAttempts } = useQuery({
+    queryKey: ["quiz-attempts", user?.id],
+    queryFn: async () => {
+      if (!user?.id) return [];
+      const { data, error } = await supabase
+        .from("quiz_attempts")
+        .select("quiz_id, score")
+        .eq("user_id", user.id);
+      if (error) throw error;
+      return data || [];
     },
-    {
-      id: "quiz-4",
-      title: "Neuroanatomy",
-      description: "Structure and function of the nervous system",
-      questionsCount: 35,
-      timeLimit: 40,
-      isPaid: true,
-      isLocked: true,
-      isFavorite: true,
-      completedAttempts: 0,
+    enabled: !!user?.id,
+  });
+
+  // Fetch user's favorites
+  const { data: favorites } = useQuery({
+    queryKey: ["favorites-quizzes", user?.id],
+    queryFn: async () => {
+      if (!user?.id) return [];
+      const { data, error } = await supabase
+        .from("favorites")
+        .select("item_id")
+        .eq("user_id", user.id)
+        .eq("item_type", "quiz");
+      if (error) throw error;
+      return data?.map(f => f.item_id) || [];
     },
-    {
-      id: "quiz-5",
-      title: "Biochemistry Pathways",
-      description: "Metabolic pathways and cellular processes",
-      questionsCount: 28,
-      timeLimit: 35,
-      isPaid: false,
-      isLocked: false,
-      isFavorite: false,
-      completedAttempts: 3,
-      bestScore: 78,
-    },
-    {
-      id: "quiz-6",
-      title: "Immunology Concepts",
-      description: "Immune system function and disorders",
-      questionsCount: 22,
-      timeLimit: 30,
-      isPaid: true,
-      isLocked: true,
-      isFavorite: false,
-      completedAttempts: 0,
-    },
-  ];
+    enabled: !!user?.id,
+  });
+
+  // Transform quizzes with user data
+  const transformedQuizzes = quizzes?.map(quiz => {
+    const attempts = quizAttempts?.filter(a => a.quiz_id === quiz.id) || [];
+    const isFavorite = favorites?.includes(quiz.id) || false;
+    return {
+      id: quiz.id,
+      title: quiz.title,
+      description: quiz.description,
+      moduleName: quiz.modules?.name,
+      yearName: quiz.modules?.years?.name,
+      questionCount: quiz.questions_count || 0,
+      completedAttempts: attempts.length,
+      isFavorite,
+      timeLimit: quiz.time_limit,
+      isPaid: quiz.is_paid
+    };
+  });
 
   const handleStartQuiz = (quizId: string) => {
     console.log("Starting quiz:", quizId);
     // Navigate to quiz taking page
   };
 
+  // Toggle favorite mutation
+  const toggleFavoriteMutation = useMutation({
+    mutationFn: async (quizId: string) => {
+      if (!user?.id) throw new Error("User not authenticated");
+
+      // Check if already favorite
+      const { data: existing } = await supabase
+        .from("favorites")
+        .select("id")
+        .eq("user_id", user.id)
+        .eq("item_type", "quiz")
+        .eq("item_id", quizId)
+        .single();
+
+      if (existing) {
+        // Remove favorite
+        const { error } = await supabase
+          .from("favorites")
+          .delete()
+          .eq("id", existing.id);
+        if (error) throw error;
+      } else {
+        // Add favorite
+        const { error } = await supabase
+          .from("favorites")
+          .insert({
+            user_id: user.id,
+            item_type: "quiz",
+            item_id: quizId
+          });
+        if (error) throw error;
+      }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["favorites-quizzes", user?.id] });
+    },
+  });
+
   const handleToggleFavorite = (quizId: string) => {
-    console.log("Toggling favorite for quiz:", quizId);
+    toggleFavoriteMutation.mutate(quizId);
   };
 
   return (
@@ -128,10 +176,10 @@ export default function StudentQuizzes() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{mockQuizzes.length}</div>
+            <div className="text-2xl font-bold">{transformedQuizzes?.length || 0}</div>
           </CardContent>
         </Card>
-        
+
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
@@ -140,11 +188,11 @@ export default function StudentQuizzes() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {mockQuizzes.filter(q => q.completedAttempts > 0).length}
+              {transformedQuizzes?.filter((q: any) => q.completedAttempts > 0).length || 0}
             </div>
           </CardContent>
         </Card>
-        
+
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
@@ -153,7 +201,7 @@ export default function StudentQuizzes() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold">
-              {mockQuizzes.filter(q => q.isFavorite).length}
+              {transformedQuizzes?.filter((q: any) => q.isFavorite).length || 0}
             </div>
           </CardContent>
         </Card>
@@ -178,14 +226,20 @@ export default function StudentQuizzes() {
 
       {/* Quiz Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {mockQuizzes.map((quiz) => (
-          <QuizCard
-            key={quiz.id}
-            {...quiz}
-            onStart={() => handleStartQuiz(quiz.id)}
-            onToggleFavorite={() => handleToggleFavorite(quiz.id)}
-          />
-        ))}
+        {transformedQuizzes && transformedQuizzes.length > 0 ? (
+          transformedQuizzes.map((quiz: any) => (
+            <QuizCard
+              key={quiz.id}
+              {...quiz}
+              onStart={() => handleStartQuiz(quiz.id)}
+              onToggleFavorite={() => handleToggleFavorite(quiz.id)}
+            />
+          ))
+        ) : (
+          <p className="text-muted-foreground col-span-full text-center py-8">
+            No quizzes available.
+          </p>
+        )}
       </div>
     </div>
   );

@@ -1,3 +1,5 @@
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/lib/supabaseClient";
 import { QuizCard } from "@/components/quiz-card";
 import { ExamCard } from "@/components/exam-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -7,80 +9,166 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Star, BookOpen, FileText, Heart } from "lucide-react";
 
 export default function StudentFavorites() {
-  // Mock data - TODO: remove mock functionality
-  const mockFavoriteQuizzes = [
-    {
-      id: "quiz-1",
-      title: "Anatomy Fundamentals",
-      description: "Basic concepts of human anatomy including skeletal and muscular systems",
-      questionsCount: 25,
-      timeLimit: 30,
-      isPaid: false,
-      isLocked: false,
-      isFavorite: true,
-      completedAttempts: 2,
-      bestScore: 85,
-    },
-    {
-      id: "quiz-4",
-      title: "Neuroanatomy",
-      description: "Structure and function of the nervous system",
-      questionsCount: 35,
-      timeLimit: 40,
-      isPaid: true,
-      isLocked: true,
-      isFavorite: true,
-      completedAttempts: 0,
-    },
-  ];
+  const queryClient = useQueryClient();
 
-  const mockFavoriteExams = [
-    {
-      id: "exam-1",
-      title: "Midterm Anatomy Exam",
-      description: "Comprehensive exam covering all anatomy modules from the first half of the semester",
-      timeLimit: 120,
-      isPaid: false,
-      isLocked: false,
-      isFavorite: true,
-      hasAttempted: true,
-      lastScore: 78,
-      status: "graded" as const,
+  // Get current user
+  const { data: user } = useQuery({
+    queryKey: ["user"],
+    queryFn: async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      return user;
     },
-    {
-      id: "exam-4",
-      title: "Neuroanatomy Practical",
-      description: "Practical examination of nervous system structures and functions",
-      timeLimit: 90,
-      isPaid: true,
-      isLocked: true,
-      isFavorite: true,
-      hasAttempted: false,
-      status: "not_started" as const,
+  });
+
+  // Fetch favorites
+  const { data: favorites } = useQuery({
+    queryKey: ["favorites", user?.id],
+    queryFn: async () => {
+      if (!user?.id) return [];
+      const { data, error } = await supabase
+        .from("favorites")
+        .select("*")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return data || [];
     },
-  ];
+    enabled: !!user?.id,
+  });
+
+  // Fetch favorite quizzes with details
+  const { data: favoriteQuizzes } = useQuery({
+    queryKey: ["favorite-quizzes", favorites],
+    queryFn: async () => {
+      if (!favorites?.length) return [];
+      const quizIds = favorites.filter(f => f.item_type === "quiz").map(f => f.item_id);
+      if (!quizIds.length) return [];
+      const { data, error } = await supabase
+        .from("quizzes")
+        .select(`
+          *,
+          modules (
+            name,
+            years (name)
+          ),
+          questions (count)
+        `)
+        .in("id", quizIds);
+      if (error) throw error;
+      return data?.map(quiz => ({
+        id: quiz.id,
+        title: quiz.title,
+        description: quiz.description,
+        moduleName: quiz.modules?.name,
+        yearName: quiz.modules?.years?.name,
+        questionCount: quiz.questions_count || 0,
+        completedAttempts: 0, // TODO: fetch per user
+        isFavorite: true,
+        timeLimit: quiz.time_limit,
+        isPaid: quiz.is_paid
+      })) || [];
+    },
+    enabled: !!favorites?.length,
+  });
+
+  // Fetch favorite exams with details
+  const { data: favoriteExams } = useQuery({
+    queryKey: ["favorite-exams", favorites],
+    queryFn: async () => {
+      if (!favorites?.length) return [];
+      const examIds = favorites.filter(f => f.item_type === "exam").map(f => f.item_id);
+      if (!examIds.length) return [];
+      const { data, error } = await supabase
+        .from("exams")
+        .select(`
+          *,
+          modules (
+            name,
+            years (name)
+          )
+        `)
+        .in("id", examIds);
+      if (error) throw error;
+      return data?.map(exam => ({
+        id: exam.id,
+        title: exam.title,
+        description: exam.description,
+        moduleName: exam.modules?.name,
+        yearName: exam.modules?.years?.name,
+        isPaid: exam.is_paid,
+        timeLimit: exam.time_limit,
+        examFileUrl: exam.exam_file_url,
+        isFavorite: true
+      })) || [];
+    },
+    enabled: !!favorites?.length,
+  });
+
+  // Toggle favorite mutation
+  const toggleFavoriteMutation = useMutation({
+    mutationFn: async ({ itemId, itemType }: { itemId: string; itemType: "quiz" | "exam" }) => {
+      if (!user?.id) throw new Error("User not authenticated");
+
+      // Check if already favorite
+      const { data: existing } = await supabase
+        .from("favorites")
+        .select("id")
+        .eq("user_id", user.id)
+        .eq("item_type", itemType)
+        .eq("item_id", itemId)
+        .single();
+
+      if (existing) {
+        // Remove favorite
+        const { error } = await supabase
+          .from("favorites")
+          .delete()
+          .eq("id", existing.id);
+        if (error) throw error;
+      } else {
+        // Add favorite
+        const { error } = await supabase
+          .from("favorites")
+          .insert({
+            user_id: user.id,
+            item_type: itemType,
+            item_id: itemId
+          });
+        if (error) throw error;
+      }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["favorites", user?.id] });
+      queryClient.invalidateQueries({ queryKey: ["favorite-quizzes"] });
+      queryClient.invalidateQueries({ queryKey: ["favorite-exams"] });
+    },
+  });
 
   const handleStartQuiz = (quizId: string) => {
     console.log("Starting quiz:", quizId);
+    // TODO: Navigate to quiz taking page
   };
 
   const handleStartExam = (examId: string) => {
     console.log("Starting exam:", examId);
+    // TODO: Navigate to exam taking page
   };
 
   const handleDownloadExam = (examId: string) => {
     console.log("Downloading exam:", examId);
+    // TODO: Implement download
   };
 
   const handleUploadAnswer = (examId: string) => {
     console.log("Uploading answer for exam:", examId);
+    // TODO: Implement upload
   };
 
-  const handleToggleFavorite = (itemId: string) => {
-    console.log("Removing from favorites:", itemId);
+  const handleToggleFavorite = (itemId: string, itemType: "quiz" | "exam") => {
+    toggleFavoriteMutation.mutate({ itemId, itemType });
   };
 
-  const totalFavorites = mockFavoriteQuizzes.length + mockFavoriteExams.length;
+  const totalFavorites = (favoriteQuizzes?.length || 0) + (favoriteExams?.length || 0);
 
   return (
     <div className="p-6 space-y-6">
@@ -107,7 +195,7 @@ export default function StudentFavorites() {
             <div className="text-2xl font-bold">{totalFavorites}</div>
           </CardContent>
         </Card>
-        
+
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
@@ -116,10 +204,10 @@ export default function StudentFavorites() {
             <BookOpen className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{mockFavoriteQuizzes.length}</div>
+            <div className="text-2xl font-bold">{favoriteQuizzes?.length || 0}</div>
           </CardContent>
         </Card>
-        
+
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
@@ -128,7 +216,7 @@ export default function StudentFavorites() {
             <FileText className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{mockFavoriteExams.length}</div>
+            <div className="text-2xl font-bold">{favoriteExams?.length || 0}</div>
           </CardContent>
         </Card>
       </div>
@@ -160,49 +248,49 @@ export default function StudentFavorites() {
               All Favorites
             </TabsTrigger>
             <TabsTrigger value="quizzes" data-testid="tab-quiz-favorites">
-              Quizzes ({mockFavoriteQuizzes.length})
+              Quizzes ({favoriteQuizzes?.length || 0})
             </TabsTrigger>
             <TabsTrigger value="exams" data-testid="tab-exam-favorites">
-              Exams ({mockFavoriteExams.length})
+              Exams ({favoriteExams?.length || 0})
             </TabsTrigger>
           </TabsList>
-          
+
           <TabsContent value="all" className="space-y-6">
             <div className="space-y-6">
-              {mockFavoriteQuizzes.length > 0 && (
+              {(favoriteQuizzes?.length || 0) > 0 && (
                 <div>
                   <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
                     <BookOpen className="h-5 w-5" />
                     Favorite Quizzes
                   </h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {mockFavoriteQuizzes.map((quiz) => (
+                    {favoriteQuizzes?.map((quiz: any) => (
                       <QuizCard
                         key={quiz.id}
                         {...quiz}
                         onStart={() => handleStartQuiz(quiz.id)}
-                        onToggleFavorite={() => handleToggleFavorite(quiz.id)}
+                        onToggleFavorite={() => handleToggleFavorite(quiz.id, "quiz")}
                       />
                     ))}
                   </div>
                 </div>
               )}
-              
-              {mockFavoriteExams.length > 0 && (
+
+              {(favoriteExams?.length || 0) > 0 && (
                 <div>
                   <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
                     <FileText className="h-5 w-5" />
                     Favorite Exams
                   </h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {mockFavoriteExams.map((exam) => (
+                    {favoriteExams?.map((exam: any) => (
                       <ExamCard
                         key={exam.id}
                         {...exam}
                         onStart={() => handleStartExam(exam.id)}
                         onDownload={() => handleDownloadExam(exam.id)}
                         onUpload={() => handleUploadAnswer(exam.id)}
-                        onToggleFavorite={() => handleToggleFavorite(exam.id)}
+                        onToggleFavorite={() => handleToggleFavorite(exam.id, "exam")}
                       />
                     ))}
                   </div>
@@ -210,30 +298,30 @@ export default function StudentFavorites() {
               )}
             </div>
           </TabsContent>
-          
+
           <TabsContent value="quizzes" className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {mockFavoriteQuizzes.map((quiz) => (
+              {favoriteQuizzes?.map((quiz: any) => (
                 <QuizCard
                   key={quiz.id}
                   {...quiz}
                   onStart={() => handleStartQuiz(quiz.id)}
-                  onToggleFavorite={() => handleToggleFavorite(quiz.id)}
+                  onToggleFavorite={() => handleToggleFavorite(quiz.id, "quiz")}
                 />
               ))}
             </div>
           </TabsContent>
-          
+
           <TabsContent value="exams" className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {mockFavoriteExams.map((exam) => (
+              {favoriteExams?.map((exam: any) => (
                 <ExamCard
                   key={exam.id}
                   {...exam}
                   onStart={() => handleStartExam(exam.id)}
                   onDownload={() => handleDownloadExam(exam.id)}
                   onUpload={() => handleUploadAnswer(exam.id)}
-                  onToggleFavorite={() => handleToggleFavorite(exam.id)}
+                  onToggleFavorite={() => handleToggleFavorite(exam.id, "exam")}
                 />
               ))}
             </div>

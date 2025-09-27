@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { supabase } from "@/lib/supabaseClient";
+import { uploadToCloudinary } from "@/lib/cloudinary";
 import { SubscriptionCard } from "@/components/subscription-card";
 import { PaymentUpload } from "@/components/payment-upload";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,84 +13,67 @@ export default function StudentSubscriptions() {
   const [showPaymentUpload, setShowPaymentUpload] = useState(false);
   const [selectedSubscription, setSelectedSubscription] = useState<any>(null);
 
-  // Mock data - TODO: remove mock functionality
-  const mockSubscriptions = [
-    {
-      id: "year1",
-      name: "Year 1 Only",
-      description: "Access to all Year 1 content",
-      price: "$99",
-      duration: "year",
-      features: [
-        "All Year 1 quizzes",
-        "All Year 1 exams",
-        "Progress tracking",
-        "Favorites system",
-        "Email support"
-      ],
-      currentStatus: "none" as const,
+  const { data: subscriptionOffers } = useQuery({
+    queryKey: ["subscription-offers"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("subscription_offers")
+        .select("*");
+      if (error) throw error;
+      return data;
     },
-    {
-      id: "allyears",
-      name: "All Years",
-      description: "Complete access to all content",
-      price: "$199",
-      duration: "year",
-      features: [
-        "All years content",
-        "All quizzes & exams",
-        "Priority support",
-        "Advanced analytics",
-        "Study recommendations",
-        "Offline downloads"
-      ],
-      isPopular: true,
-      currentStatus: "pending" as const,
-    },
-    {
-      id: "year2",
-      name: "Year 2 Only",
-      description: "Access to all Year 2 content",
-      price: "$119",
-      duration: "year",
-      features: [
-        "All Year 2 quizzes",
-        "All Year 2 exams",
-        "Progress tracking",
-        "Favorites system",
-        "Email support"
-      ],
-      currentStatus: "approved" as const,
-    },
-  ];
+  });
 
-  const mockCurrentSubscriptions = [
-    {
-      id: "current-1",
-      name: "Year 2 Only",
-      status: "approved",
-      expiresAt: "2024-12-31",
-      price: "$119",
+  const { data: currentSubscriptions } = useQuery({
+    queryKey: ["current-subscriptions"],
+    queryFn: async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return [];
+
+      const { data, error } = await supabase
+        .from("subscriptions")
+        .select(`
+          *,
+          subscription_offers (*)
+        `)
+        .eq("user_id", user.id);
+      if (error) throw error;
+      return data;
     },
-    {
-      id: "current-2",
-      name: "All Years",
-      status: "pending",
-      submittedAt: "2024-01-15",
-      price: "$199",
-    },
-  ];
+  });
 
   const handleSelectSubscription = (subscription: any) => {
     setSelectedSubscription(subscription);
     setShowPaymentUpload(true);
   };
 
-  const handleUploadPayment = (file: File) => {
-    console.log("Uploading payment proof:", file.name);
-    setShowPaymentUpload(false);
-    setSelectedSubscription(null);
-    // Show success message
+  const handleUploadPayment = async (file: File) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+
+    try {
+      const paymentUrl = await uploadToCloudinary(file);
+
+      // Create subscription record
+      const { error } = await supabase
+        .from("subscriptions")
+        .insert({
+          user_id: user.id,
+          offer_id: selectedSubscription.id,
+          payment_proof_url: paymentUrl,
+          status: "pending",
+        });
+
+      if (error) throw error;
+
+      setShowPaymentUpload(false);
+      setSelectedSubscription(null);
+      // Refresh data
+      window.location.reload();
+    } catch (error: any) {
+      console.error("Upload failed:", error);
+      alert("Upload failed: " + error.message);
+    }
   };
 
   const handleCancelUpload = () => {
@@ -96,7 +82,7 @@ export default function StudentSubscriptions() {
   };
 
   const handleUploadProof = (subscriptionId: string) => {
-    const subscription = mockSubscriptions.find(s => s.id === subscriptionId);
+    const subscription = subscriptionOffers?.find((s: any) => s.id === subscriptionId);
     if (subscription) {
       setSelectedSubscription(subscription);
       setShowPaymentUpload(true);
@@ -126,18 +112,18 @@ export default function StudentSubscriptions() {
       </div>
 
       {/* Current Subscriptions */}
-      {mockCurrentSubscriptions.length > 0 && (
+      {currentSubscriptions && currentSubscriptions.length > 0 && (
         <div className="space-y-4">
           <h2 className="text-xl font-semibold">Your Subscriptions</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {mockCurrentSubscriptions.map((subscription) => (
+            {currentSubscriptions.map((subscription: any) => (
               <Card key={subscription.id}>
                 <CardHeader className="pb-3">
                   <div className="flex items-center justify-between">
-                    <CardTitle className="text-lg">{subscription.name}</CardTitle>
-                    <Badge 
+                    <CardTitle className="text-lg">{subscription.subscription_offers?.name}</CardTitle>
+                    <Badge
                       className={
-                        subscription.status === "approved" 
+                        subscription.status === "approved"
                           ? "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
                           : subscription.status === "pending"
                           ? "bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200"
@@ -152,15 +138,15 @@ export default function StudentSubscriptions() {
                   </div>
                 </CardHeader>
                 <CardContent>
-                  <div className="text-2xl font-bold mb-2">{subscription.price}</div>
-                  {subscription.status === "approved" && subscription.expiresAt && (
+                  <div className="text-2xl font-bold mb-2">{subscription.subscription_offers?.price}</div>
+                  {subscription.status === "approved" && subscription.approved_at && (
                     <p className="text-sm text-muted-foreground">
-                      Expires on {new Date(subscription.expiresAt).toLocaleDateString()}
+                      Approved on {new Date(subscription.approved_at).toLocaleDateString()}
                     </p>
                   )}
-                  {subscription.status === "pending" && subscription.submittedAt && (
+                  {subscription.status === "pending" && subscription.created_at && (
                     <p className="text-sm text-muted-foreground">
-                      Submitted on {new Date(subscription.submittedAt).toLocaleDateString()}
+                      Submitted on {new Date(subscription.created_at).toLocaleDateString()}
                     </p>
                   )}
                 </CardContent>
@@ -174,14 +160,20 @@ export default function StudentSubscriptions() {
       <div className="space-y-4">
         <h2 className="text-xl font-semibold">Available Plans</h2>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {mockSubscriptions.map((subscription) => (
-            <SubscriptionCard
-              key={subscription.id}
-              {...subscription}
-              onSelect={() => handleSelectSubscription(subscription)}
-              onUploadProof={() => handleUploadProof(subscription.id)}
-            />
-          ))}
+          {subscriptionOffers && subscriptionOffers.length > 0 ? (
+            subscriptionOffers.map((subscription: any) => (
+              <SubscriptionCard
+                key={subscription.id}
+                {...subscription}
+                onSelect={() => handleSelectSubscription(subscription)}
+                onUploadProof={() => handleUploadProof(subscription.id)}
+              />
+            ))
+          ) : (
+            <p className="text-muted-foreground col-span-full text-center py-8">
+              No subscription plans available.
+            </p>
+          )}
         </div>
       </div>
 
